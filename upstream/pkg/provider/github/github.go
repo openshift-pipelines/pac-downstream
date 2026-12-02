@@ -66,6 +66,7 @@ type Provider struct {
 	eventEmitter    *events.EventEmitter
 	PaginedNumber   int
 	userType        string // The type of user i.e bot or not
+	tokenExpiresAt  time.Time
 	skippedRun
 	triggerEvent       string
 	cachedChangedFiles *changedfiles.ChangedFiles
@@ -470,6 +471,10 @@ func (v *Provider) SetClient(ctx context.Context, run *params.Run, event *info.E
 				return fmt.Errorf("failed to scope token to triggering repository: %w", err)
 			}
 			event.Provider.Token = scopedToken
+		}
+		event.Provider.GitHubTokenExpiresAt = time.Time{}
+		if event.GHEURL == "" && (len(v.RepositoryIDs) > 0 || len(v.RepositoryNames) > 0) && v.Token != nil && *v.Token == event.Provider.Token {
+			event.Provider.GitHubTokenExpiresAt = v.tokenExpiresAt
 		}
 	}
 
@@ -1000,25 +1005,6 @@ func uniqueRepositoryID(repoIDs []int64, id int64) []int64 {
 		r = append(r, id)
 	}
 	return r
-}
-
-// isHeadCommitOfBranch checks whether provided branch is valid or not and SHA is HEAD commit of the branch.
-func (v *Provider) isHeadCommitOfBranch(ctx context.Context, runevent *info.Event, branchName string) error {
-	if v.ghClient == nil {
-		return fmt.Errorf("no github client has been initialized, " +
-			"exiting... (hint: did you forget setting a secret on your repo?)")
-	}
-
-	branchInfo, _, err := wrapAPI(v, "get_branch", func() (*github.Branch, *github.Response, error) {
-		return v.Client().Repositories.GetBranch(ctx, runevent.Organization, runevent.Repository, branchName, 1)
-	})
-	if err != nil {
-		return err
-	}
-	if branchInfo.Commit.GetSHA() == runevent.SHA {
-		return nil
-	}
-	return fmt.Errorf("provided SHA %s is not the HEAD commit of the branch %s", runevent.SHA, branchName)
 }
 
 func (v *Provider) GetTemplate(commentType provider.CommentType) string {
