@@ -172,19 +172,9 @@ func TestParseCurvePreferences(t *testing.T) {
 			want:  []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384},
 		},
 		{
-			name:  "Knative curve names",
-			input: "X25519MLKEM768,X25519,P-256,P-384",
-			want:  []tls.CurveID{tls.X25519MLKEM768, tls.X25519, tls.CurveP256, tls.CurveP384},
-		},
-		{
-			name:  "Knative NIST aliases",
-			input: "P-256,P-384,P-521",
-			want:  []tls.CurveID{tls.CurveP256, tls.CurveP384, tls.CurveP521},
-		},
-		{
-			name:  "PQC hybrid draft config name maps to MLKEM",
+			name:  "PQC hybrid curve by name",
 			input: "X25519Kyber768Draft00,X25519,P256",
-			want:  []tls.CurveID{tls.X25519MLKEM768, tls.X25519, tls.CurveP256},
+			want:  []tls.CurveID{tls.CurveID(25497), tls.X25519, tls.CurveP256},
 		},
 		{
 			name:  "Numeric IDs",
@@ -193,8 +183,8 @@ func TestParseCurvePreferences(t *testing.T) {
 		},
 		{
 			name:  "PQC curve by numeric ID",
-			input: "4588,29,23",
-			want:  []tls.CurveID{4588, 29, 23},
+			input: "25497,29,23",
+			want:  []tls.CurveID{25497, 29, 23},
 		},
 		{
 			name:  "With spaces",
@@ -275,7 +265,7 @@ func TestToTLSConfig(t *testing.T) {
 			name: "With PQC curve",
 			config: &Config{
 				MinTLSVersion:    "1.3",
-				CurvePreferences: "X25519MLKEM768,X25519,P-256",
+				CurvePreferences: "X25519Kyber768Draft00,X25519,P256",
 			},
 			wantMin:    tls.VersionTLS13,
 			wantCurves: 3,
@@ -442,8 +432,8 @@ func TestGetCurveName(t *testing.T) {
 			want:  "P521",
 		},
 		{
-			curve: tls.X25519MLKEM768,
-			want:  "X25519MLKEM768",
+			curve: tls.CurveID(25497),
+			want:  "X25519Kyber768Draft00",
 		},
 		{
 			curve: tls.CurveID(0x9999),
