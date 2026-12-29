@@ -14,6 +14,14 @@ on:
         type: string
         description: "Target ref to run the tests against"
         required: false
+      providers:
+        type: string
+        description: "Comma-separated providers to run (e.g. gitlab_bitbucket,gitea_1), empty runs all"
+        required: false
+      test_pattern:
+        type: string
+        description: "go test -run pattern, passed as is, replacing the test list of each selected provider (e.g. ^TestBitbucketCloud or ^TestGiteaPush$/subtest); pair it with providers"
+        required: false
   pull_request_target:
     types:
       - opened
@@ -28,14 +36,64 @@ on:
       - "hack/**"
 
 jobs:
-  e2e-tests:
-    # Run on schedule, unconditional workflow_dispatch,
-    # or pull_request_target if the actor has write/admin permissions.
+  authorize-e2e:
+    name: Authorize E2E
+    runs-on: ubuntu-latest
+    permissions: {}
     if: >
       github.event_name == 'schedule' ||
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request_target' && github.event.action != 'labeled') ||
       (github.event_name == 'pull_request_target' && github.event.action == 'labeled' && github.event.label.name == 'ok-to-test')
+    env:
+      TARGET_TEAM_SLUGS: "pipelines-as-code.maintainers,pipelines-as-code.collaborators"
+    steps:
+      - name: Allow trusted triggers
+        if: github.event_name != 'pull_request_target'
+        run: exit 0
+
+      - name: Check user permissions on PRs
+        if: github.event_name == 'pull_request_target'
+        uses: pipelines-as-code/ok-to-test@25881c6245695bd81a22df9f2ebdd9569b420581 # v1
+        with:
+          github-token: ${{ secrets.GH_TOKEN }}
+          team-slugs: ${{ env.TARGET_TEAM_SLUGS }}
+
+  e2e-matrix:
+    needs: [authorize-e2e]
+    name: e2e matrix
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      providers: ${{ steps.matrix.outputs.providers }}
+    steps:
+      - name: Select providers
+        id: matrix
+        env:
+          ALL_PROVIDERS: >-
+            github_public github_ghe_1 github_ghe_2 github_ghe_3
+            gitlab_bitbucket gitea_1 gitea_2 gitea_3 concurrency
+          REQUESTED: ${{ inputs.providers }}
+        run: |
+          set -euo pipefail
+          read -ra all <<<"${ALL_PROVIDERS}"
+          selected=()
+          IFS=', ' read -ra requested <<<"${REQUESTED}"
+          for provider in "${requested[@]}"; do
+            [[ -n ${provider} ]] || continue
+            if [[ " ${all[*]} " != *" ${provider} "* ]]; then
+              echo "::error::unknown provider '${provider}', valid ones: ${all[*]}"
+              exit 1
+            fi
+            # A duplicate would start two jobs sharing a concurrency group.
+            [[ " ${selected[*]} " == *" ${provider} "* ]] || selected+=("${provider}")
+          done
+          ((${#selected[@]})) || selected=("${all[@]}")
+          echo "providers=$(printf '%s\n' "${selected[@]}" | jq -Rnc '[inputs]')" >>"${GITHUB_OUTPUT}"
+          echo "Running providers: ${selected[*]}"
+
+  e2e-tests:
+    needs: [authorize-e2e, e2e-matrix]
     concurrency:
       group: ${{ github.workflow }}-${{ matrix.provider }}-${{ github.event.pull_request.number || github.ref_name }}
       cancel-in-progress: true
@@ -49,18 +107,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        provider:
-          [
-            github_public,
-            github_ghe_1,
-            github_ghe_2,
-            github_ghe_3,
-            gitlab_bitbucket,
-            gitea_1,
-            gitea_2,
-            gitea_3,
-            concurrency,
-          ]
+        provider: ${{ fromJSON(needs.e2e-matrix.outputs.providers) }}
 
     env:
       # Common/Infra
@@ -71,21 +118,12 @@ jobs:
       TARGET_TEAM_SLUGS: "pipelines-as-code.maintainers,pipelines-as-code.collaborators"
       TEST_EL_URL: https://paac.paac-127-0-0-1.nip.io
     steps:
-      # Safe: external contributor PRs do not run this workflow without
-      # an explicit maintainer ok-to-test approval (see the permission
-      # check step below).
+      # Approved PR head. This job starts only after authorize-e2e succeeds.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.target_ref || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
           allow-unsafe-pr-checkout: true
-
-      - name: Check user permissions on PRs
-        if: github.event_name == 'pull_request_target'
-        uses: pipelines-as-code/ok-to-test@25881c6245695bd81a22df9f2ebdd9569b420581 # v1
-        with:
-          github-token: ${{ secrets.GH_TOKEN }}
-          team-slugs: ${{ env.TARGET_TEAM_SLUGS }}
 
       - name: Write E2E configuration file
         env:
@@ -114,7 +152,7 @@ jobs:
             echo "Rate-limit check not available on this branch, skipping"
           fi
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: "go.mod"
 
@@ -244,27 +282,9 @@ jobs:
       - name: Start installing cluster with startpaac
         env:
           PAC_DIR: ${{ github.workspace }}
+          PAC_DOMAIN: paac-127-0-0-1.nip.io
+          TARGET_HOST: local
         run: |
-          cfg() { yq -r "$1 // \"\"" "$PAC_E2E_CONFIG"; }
-          mkdir -p ~/secrets
-          cfg .github.application_id > ~/secrets/github-application-id
-          cfg .github.private_key > ~/secrets/github-private-key
-          cfg .common.webhook_secret > ~/secrets/webhook.secret
-          cfg .github.smee_url > ~/secrets/smee
-
-          mkdir -p ~/secrets-second
-          cfg .github_enterprise.application_id > ~/secrets-second/github-application-id
-          cfg .github_enterprise.private_key > ~/secrets-second/github-private-key
-          cfg .github_enterprise.webhook_secret > ~/secrets-second/webhook.secret
-          cfg .github_enterprise.smee_url > ~/secrets-second/smee
-          export PAC_SECRET_FOLDER=~/secrets
-          export PAC_SECOND_SECRET_FOLDER=~/secrets-second
-          PAC_WEBHOOK_SECRET=$(cfg .common.webhook_secret)
-          PAC_GITHUB_SECOND_HOSTNAME=$(cfg .github_enterprise.api_url)
-          export PAC_WEBHOOK_SECRET PAC_GITHUB_SECOND_HOSTNAME
-          export PAC_DOMAIN=paac-127-0-0-1.nip.io
-          export TARGET_HOST=local
-
           cd startpaac
           ./startpaac --ci -a
 
@@ -313,7 +333,14 @@ jobs:
           TEST_GITEA_SMEEURL: ${{ steps.gosmee-url.outputs.url }}
           TEST_GITLAB_SMEEURL: ${{ steps.gosmee-gitlab-url.outputs.url }}
           TEST_GITHUB_SECOND_WEBHOOK_SMEE_URL: ${{ steps.gosmee-ghe-webhook-url.outputs.url }}
+          TEST_PATTERN: ${{ inputs.test_pattern }}
         run: |
+          # The helper comes from target_ref, which may predate test_pattern
+          # and would then run the whole provider list.
+          if [[ -n "${TEST_PATTERN}" ]] && ! grep -q 'TEST_PATTERN' hack/gh-workflow-ci.sh; then
+            echo "::error::hack/gh-workflow-ci.sh on this ref does not support test_pattern"
+            exit 1
+          fi
           ./hack/gh-workflow-ci.sh run_e2e_tests
 
       - name: Generate GitHub Step Summary
