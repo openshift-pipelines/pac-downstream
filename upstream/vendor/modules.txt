@@ -1,4 +1,4 @@
-# cel.dev/cel-go v0.33.2
+# cel.dev/cel-go v0.33.4
 ## explicit; go 1.23.0
 cel.dev/cel-go/cel
 cel.dev/cel-go/cel/async
@@ -334,8 +334,8 @@ github.com/kballard/go-shellquote
 # github.com/kelseyhightower/envconfig v1.4.0
 ## explicit
 github.com/kelseyhightower/envconfig
-# github.com/ktrysmt/go-bitbucket v0.10.0
-## explicit; go 1.25.0
+# github.com/ktrysmt/go-bitbucket v0.12.0
+## explicit; go 1.26.0
 github.com/ktrysmt/go-bitbucket
 # github.com/lunixbochs/vtclean v1.0.0
 ## explicit
@@ -364,7 +364,7 @@ github.com/munnerz/goautoneg
 # github.com/oklog/ulid/v2 v2.1.2
 ## explicit; go 1.15
 github.com/oklog/ulid/v2
-# github.com/pandatix/go-abnf v0.5.3
+# github.com/pandatix/go-abnf v0.5.5
 ## explicit; go 1.26.0
 github.com/pandatix/go-abnf
 # github.com/pkg/errors v0.9.1
@@ -384,7 +384,7 @@ github.com/prometheus/client_golang/prometheus/promhttp/internal
 # github.com/prometheus/client_model v0.6.3
 ## explicit; go 1.23
 github.com/prometheus/client_model/go
-# github.com/prometheus/common v0.73.1
+# github.com/prometheus/common v0.74.0
 ## explicit; go 1.26.0
 github.com/prometheus/common/expfmt
 github.com/prometheus/common/model

@@ -14,7 +14,6 @@ import (
 	pipeline "github.com/tektoncd/pipeline/pkg/apis/pipeline"
 	v1 "k8s.io/api/admission/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
-	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -57,22 +56,12 @@ func (ac *reconciler) Admit(ctx context.Context, request *v1.AdmissionRequest) *
 			return webhook.MakeErrorStatus("%s", err.Error())
 		}
 
-		// Check PipelineRun create permission whenever the Repository spec is
-		// created or changed. A Repository spec (notably spec.url) grants PAC the
-		// authority to run that repository's PipelineRuns under the pipeline
-		// service account, so changing it is equivalent to creating it and must
-		// require the same permission. Status-only updates (e.g. the watcher
-		// appending PipelineRun status to Repository.Status, which does not hold
-		// create-pipelineruns) leave the spec unchanged and are exempt.
-		if request.Operation == v1.Create ||
-			(request.Operation == v1.Update && ac.specChanged(request, &repo)) {
-			allowed, err := ac.canCreatePipelineRuns(ctx, request)
-			if err != nil {
-				return webhook.MakeErrorStatus("validation failed: %v", err)
-			}
-			if !allowed {
-				return webhook.MakeErrorStatus("user %s does not have permission to create PipelineRuns in namespace %s", request.UserInfo.Username, request.Namespace)
-			}
+		allowed, err := ac.canCreatePipelineRuns(ctx, request)
+		if err != nil {
+			return webhook.MakeErrorStatus("validation failed: %v", err)
+		}
+		if !allowed {
+			return webhook.MakeErrorStatus("user %s does not have permission to create PipelineRuns in namespace %s", request.UserInfo.Username, request.Namespace)
 		}
 	}
 
@@ -93,10 +82,16 @@ func (ac *reconciler) Admit(ctx context.Context, request *v1.AdmissionRequest) *
 }
 
 func (ac *reconciler) canCreatePipelineRuns(ctx context.Context, request *v1.AdmissionRequest) (bool, error) {
+	extra := make(map[string]authorizationv1.ExtraValue, len(request.UserInfo.Extra))
+	for k, v := range request.UserInfo.Extra {
+		extra[k] = authorizationv1.ExtraValue(v)
+	}
 	sar, err := ac.client.AuthorizationV1().SubjectAccessReviews().Create(ctx, &authorizationv1.SubjectAccessReview{
 		Spec: authorizationv1.SubjectAccessReviewSpec{
 			User:   request.UserInfo.Username,
+			UID:    request.UserInfo.UID,
 			Groups: request.UserInfo.Groups,
+			Extra:  extra,
 			ResourceAttributes: &authorizationv1.ResourceAttributes{
 				Namespace: request.Namespace,
 				Verb:      "create",
@@ -109,21 +104,6 @@ func (ac *reconciler) canCreatePipelineRuns(ctx context.Context, request *v1.Adm
 		return false, fmt.Errorf("failed to check PipelineRun permissions: %w", err)
 	}
 	return sar.Status.Allowed, nil
-}
-
-// specChanged reports whether the Repository spec in the admission request
-// differs from the previously stored object. A request with no OldObject
-// (which the API server always sends on UPDATE) or one that cannot be decoded
-// is treated as changed, so the permission check fails closed.
-func (ac *reconciler) specChanged(request *v1.AdmissionRequest, newRepo *v1alpha1.Repository) bool {
-	if len(request.OldObject.Raw) == 0 {
-		return true
-	}
-	oldRepo := v1alpha1.Repository{}
-	if _, _, err := universalDeserializer.Decode(request.OldObject.Raw, nil, &oldRepo); err != nil {
-		return true
-	}
-	return !equality.Semantic.DeepEqual(oldRepo.Spec, newRepo.Spec)
 }
 
 func checkIfRepoExist(pac pac.RepositoryLister, repo *v1alpha1.Repository, ns string) (bool, error) {
